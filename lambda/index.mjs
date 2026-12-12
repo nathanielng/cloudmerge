@@ -40,7 +40,7 @@ async function verify(event) {
   const player = String(run.player || 'anon').slice(0, 24);
   const runId = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   await ddb.send(new PutCommand({TableName: TABLE, Item: {
-    pk: `${run.seed}#${run.mode}`,
+    pk: `${r.state.seed}#${run.mode}`,   // chapters pin their own seed, so key by the seed the replay actually used
     sk: `${String(999999 - r.score).padStart(6, '0')}#${runId}`,   // ascending sort key = descending score
     player, score: r.score, level: r.level, actions: run.actions.length, durationMs: r.ts,
     submittedAt: new Date().toISOString(), log: JSON.stringify(run.actions)

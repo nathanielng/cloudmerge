@@ -22,11 +22,57 @@ const MODES = {
   lightning: { name:'Lightning',    budget:400, cap:600, limit:420000, orderSlots:6, autoMs:8000,
                preDeploy:['net','app','sec','data','edge','ops','ai'], tiers:false,
                desc:'Seven minutes. Every stack is deployed at kickoff and auto-deploys every 8 seconds. Six open requests.' },
-  extended:  { name:'Extended',     budget:200, cap:400, limit:null,   orderSlots:4, autoMs:0,    preDeploy:null, tiers:true, maxTicks:90,
-               desc:'No clock. Stacks come in four levels; unlock them in order and higher-level services pay more.' }
-};
+  capstone:  { name:'Capstone',     budget:200, cap:400, limit:null,   orderSlots:4, autoMs:0,    preDeploy:null, tiers:true, maxTicks:90, campaign:true,
+               desc:'The full estate, no clock. Stacks come in four levels; unlock them in order and higher-level services pay more.' },
 
-/* Stack levels for the extended game. Unlock a level only once every earlier level is unlocked;
+  /* ---------- Campaign chapters ----------
+     A chapter is a mode with a fixed seed, so everyone plays the same opening and a chapter leaderboard is fair.
+     verbs: the only actions allowed (anything else is rejected, so logs stay verifiable).
+     script: the first spawns from each stack, so the opening always teaches what it should.
+     orders: the first requests, in order; pool: blueprints drawn after that.
+     goal: every condition must hold to finish; the run ends the moment it does.
+     stars: the 2nd and 3rd stars (the 1st is the goal). */
+  'ch1-1':{ name:'Hello, Subnet', num:'1.1', chapter:true, seed:'campaign-1.1', budget:12, cap:60, limit:null, orderSlots:1, autoMs:0, tiers:false,
+    preDeploy:['net'], stacks:['net'], verbs:['spawn','move','deliver'],
+    orders:['Lab network','Two-AZ network'], pool:['Lab network','Two-AZ network'],
+    goal:{deliveries:2}, stars:{maxSpent:8, maxMs:90000},
+    desc:'Spawn, merge and ship your first network.',
+    intro:'A customer needs a small lab network. Deploy services from your Network stack, merge them up, and ship what they ask for.',
+    note:['Spawn and merge','Tap a stack to deploy a tier-1 service for 1 energy. Drag one service onto an identical one to merge them into the next tier: two Subnets make a VPC. A request lists the services a customer needs; when all of them are on your board, Deliver lights up.'] },
+  'ch1-2':{ name:'Lift and shift', num:'1.2', chapter:true, seed:'campaign-1.2', budget:16, cap:60, limit:null, orderSlots:2, autoMs:0, tiers:false,
+    preDeploy:['net','app'], stacks:['net','app'], verbs:['spawn','move','deliver'],
+    script:{app:[['compute',0],['compute',0],['storage',0],['storage',0],['compute',0],['storage',0],['compute',0],['storage',0]]},
+    orders:['Web server','Lift and shift'], pool:['Web server','Lift and shift','Subnet layout'],
+    goal:{deliveries:3}, stars:{maxSpent:16, maxMs:150000},
+    desc:'One stack, two chains: compute and storage.',
+    intro:'A ministry is moving two on-premises servers to AWS. Your new App stack deploys both compute and storage, so watch what comes out.',
+    note:['Stacks and chains','Each stack is CloudFormation scoped to one layer. Some deploy more than one chain: the App stack gives you EC2 (compute) and EBS (storage). Tap any service to see its name and what two of them merge into. Order chips turn green when that service is on your board.'] },
+  'ch1-3':{ name:'Running lean', num:'1.3', chapter:true, seed:'campaign-1.3', budget:20, cap:80, limit:null, orderSlots:3, autoMs:0, tiers:false,
+    preDeploy:['net','app'], stacks:['net','app'], verbs:['spawn','move','deliver','skip','sell','buy'],
+    orders:['Subnet layout','File server','Web server'], pool:['Lift and shift','Subnet layout','Web server','File server','Scale-out fleet','Public subnet tier'],
+    goal:{deliveries:5}, stars:{minScore:800, maxSpent:40},
+    desc:'Energy never refills on its own. Make it last.',
+    intro:'Five customers, three open requests, and only 20 energy. Deliveries are the only refill, so pick the requests that pay back.',
+    note:['The energy economy','Energy never regenerates. Each delivery refunds the energy shown on the request (⚡), so cheap requests keep you going and big ones score more. Skip a request you don\'t want for 40 coins. Sell a spare service for coins. Coins buy energy packs, but each pack costs more than the last.'] },
+  'ch1-4':{ name:'Infrastructure as code', num:'1.4', chapter:true, seed:'campaign-1.4', budget:30, cap:100, limit:null, orderSlots:2, autoMs:0, tiers:false,
+    preDeploy:['net','app'], stacks:['net','app'], verbs:['spawn','move','deliver','skip','sell','buy','upgrade','decommission'],
+    orders:['Lift and shift','Subnet layout'], pool:['Lift and shift','Subnet layout','Web server','File server','Scale-out fleet','Private subnet tier'],
+    goal:{cl:2, reach:[['network',4]], decoms:1}, stars:{maxSpent:42, minScore:700},
+    desc:'Upgrade to CDK L2 and reach the top of a chain.',
+    intro:'Your stacks are plain CloudFormation, so they only deploy tier-1 services. Earn coins, move to CDK L2 constructs, and build a Transit Gateway.',
+    note:['CDK levels and tier 5','Upgrading a stack from L1 constructs to CDK L2 (and later L3 patterns) makes it deploy higher tiers some of the time. Tier 5 is the top of a chain: your first one in each chain pays a 100-point bonus, but it cannot merge further. Deliver it or decommission it for coins so it does not clog the board.'] }
+};
+const CHAPTER_IDS = Object.keys(MODES).filter(k=>MODES[k].chapter);
+const CAMPAIGN = [
+  {act:1, name:'Foundation', blurb:'Learn the ropes: spawn, merge, deliver, and make your energy last.', chapters:['ch1-1','ch1-2','ch1-3','ch1-4']},
+  {act:2, name:'Governance', blurb:'Security and data stacks, the Account Factory, OUs, SCPs and RAM sharing.', planned:['Security baseline','Account Factory','Guardrails and SCPs','Sharing with RAM']},
+  {act:3, name:'Scale',      blurb:'The edge, observability, and your first AI teammates.', planned:['Front door','Hiring Kiro','Owning operations']},
+  {act:4, name:'Intelligence', blurb:'Bedrock, AgentCore and the Security Agent, then the full estate.', planned:['First model','RAG chatbot'], capstone:'capstone'}
+];
+const ALL_VERBS = ['spawn','move','deliver','skip','decommission','sell','buy','upgrade','share','vend','stack','scp','hire','unlock','auto','tick'];
+const allowed = (s,v) => { const vs = MODES[s.mode].verbs; return !vs || vs.includes(v); };
+
+/* Stack levels for the Capstone. Unlock a level only once every earlier level is unlocked;
    a delivery pays the bonus of the highest-level service in it. */
 const STACK_TIER = { net:1, app:1, sec:2, data:2, edge:3, ops:3, ai:4 };
 const TIERS = {
@@ -176,6 +222,34 @@ const BLUEPRINTS = [
   ['Ops command centre',5,[['observability',4],['observability',2],['identity',1]],'workloads'],
   ['Disaster recovery',6,[['storage',3],['database',2],['network',4],['storage',4]],'infra']
 ];
+/* Small blueprints used only by campaign chapters, so the trials' balance is untouched. */
+const CHAPTER_BLUEPRINTS = [
+  ['Lab network',1,[['network',0],['network',1]]],
+  ['Two-AZ network',1,[['network',1],['network',1]]],
+  ['Web server',1,[['compute',1],['network',1]]]
+];
+const bpByName = n => BLUEPRINTS.find(b=>b[0]===n) || CHAPTER_BLUEPRINTS.find(b=>b[0]===n);
+
+/* Chapter goals and stars, as checklists the UI can show and the verifier can recompute. */
+function goalList(s){
+  const g=MODES[s.mode].goal; if(!g) return [];
+  const out=[];
+  if(g.deliveries) out.push({label:`Ship ${g.deliveries} request${g.deliveries>1?'s':''}`, have:Math.min(s.stats.delivered,g.deliveries), need:g.deliveries});
+  if(g.cl) out.push({label:`Upgrade a stack to CDK L${g.cl}`, have:Math.min(maxCl(s),g.cl)>=g.cl?1:0, need:1});
+  (g.reach||[]).forEach(([c,l])=>out.push({label:`Build a ${CHAINS[c].items[l][1]}`, have:(s.made[c]??-1)>=l?1:0, need:1}));
+  if(g.decoms) out.push({label:`Decommission a tier-5 service`, have:Math.min(s.stats.decoms,g.decoms), need:g.decoms});
+  return out.map(o=>({...o, done:o.have>=o.need}));
+}
+const maxCl = s => Math.max(1,...s.accounts.flatMap(a=>a.board.filter(it=>it&&it.gen).map(g=>g.cl)));
+const goalMet = s => { const l=goalList(s); return l.length>0 && l.every(o=>o.done); };
+function starList(s){
+  const m=MODES[s.mode]; if(!m.chapter) return [];
+  const st=m.stars||{}, done=!!s.done, out=[{label:'Complete the chapter', got:done}];
+  if(st.maxSpent!=null) out.push({label:`Use ${st.maxSpent} energy or less`, got:done&&s.stats.spent<=st.maxSpent});
+  if(st.minScore!=null) out.push({label:`Score ${st.minScore} or more`, got:done&&s.score>=st.minScore});
+  if(st.maxMs!=null) out.push({label:`Finish within ${Math.round(st.maxMs/1000)} seconds`, got:done&&s.ts<=st.maxMs});
+  return out;
+}
 
 /* ---------- RNG ---------- */
 function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296;};}
@@ -225,13 +299,15 @@ function anyMerge(s){
     return a.board.some(it=>{if(!it||it.gen||it.lvl>=4)return false;
       const k=`${it.chain}:${it.lvl}`;if(seen.has(k))return true;seen.add(k);return false;});});
 }
-function anyDecom(s){return s.accounts.some(a=>a.board.some(it=>it&&!it.gen&&it.lvl>=4));}
+function anyDecom(s){return allowed(s,'decommission')&&s.accounts.some(a=>a.board.some(it=>it&&!it.gen&&it.lvl>=4));}
 function isOver(s){
   const m=MODES[s.mode];
+  if(s.done)return 'goal';
   if(m.limit!=null&&s.ts>=m.limit)return 'time';
   /* Out of energy with no move left that could earn more: no delivery, no merge,
      nothing to retire, and not enough coins for the next (escalating) pack. */
-  if(!m.autoMs&&s.energy<=0&&!anyDeliverable(s)&&!anyMerge(s)&&!anyDecom(s)&&s.coins<packPrice(s))return 'energy';
+  const canBuy=allowed(s,'buy')&&s.coins>=packPrice(s);
+  if(!m.autoMs&&s.energy<=0&&!anyDeliverable(s)&&!anyMerge(s)&&!anyDecom(s)&&!canBuy)return 'energy';
   return null;
 }
 
@@ -242,12 +318,17 @@ function newAccount(s,ou){
   s.accounts.push(a);return a;
 }
 function nextOrder(s){
-  const pos=s.qpos++, cap=1+Math.floor(pos/3);
-  const avail=BLUEPRINTS.filter(b=>!MODES[s.mode].tiers||b[2].every(r=>tierUnlocked(s,chainTier(r[0]))));
-  let pool=avail.filter(b=>b[1]<=cap&&b[1]>=Math.max(1,cap-2)&&!s.lastNames.includes(b[0]));
-  if(!pool.length)pool=avail.filter(b=>b[1]<=cap);
-  if(!pool.length)pool=avail;
-  const bp=pick(pool,s.rng.orders), who=pick(CUSTOMERS,s.rng.orders), reqs=bp[2].map(([chain,lvl])=>({chain,lvl}));
+  const m=MODES[s.mode], pos=s.qpos++, cap=1+Math.floor(pos/3);
+  let bp;
+  if(m.orders&&pos<m.orders.length)bp=bpByName(m.orders[pos]);
+  else {
+    const avail=m.pool?m.pool.map(bpByName):BLUEPRINTS.filter(b=>!m.tiers||b[2].every(r=>tierUnlocked(s,chainTier(r[0]))));
+    let pool=avail.filter(b=>b[1]<=cap&&b[1]>=Math.max(1,cap-2)&&!s.lastNames.includes(b[0]));
+    if(!pool.length)pool=avail.filter(b=>b[1]<=cap);
+    if(!pool.length)pool=avail;
+    bp=pick(pool,s.rng.orders);
+  }
+  const who=pick(CUSTOMERS,s.rng.orders), reqs=bp[2].map(([chain,lvl])=>({chain,lvl}));
   s.lastNames=[...s.lastNames,bp[0]].slice(-3);
   return {name:bp[0],who,reqs,ou:bp[3]||null,
     coins:Math.round(reqs.reduce((t,r)=>t+12*Math.pow(3,r.lvl),0)*1.2),
@@ -257,25 +338,35 @@ function nextOrder(s){
 function create(seed,mode){
   if(!MODES[mode])throw new Error('unknown mode '+mode);
   const m=MODES[mode];
+  if(m.seed)seed=m.seed;   /* chapters are the same for everyone */
   const s={seed,mode,ts:0,lastTick:-Infinity,lastAuto:-Infinity,accounts:[],coins:0,energy:m.budget,xp:0,level:1,score:0,
-    orders:[],qpos:0,lastNames:[],hired:{},scps:{},tiers:{},reached:{},buys:0,ticks:0,won:false,
+    orders:[],qpos:0,lastNames:[],hired:{},scps:{},tiers:{},reached:{},buys:0,ticks:0,won:false,done:false,
+    made:{},script:{},stats:{spawns:0,spawnBy:{},merges:0,delivered:0,decoms:0,skips:0,sells:0,upgrades:0,spent:0},
     rng:{orders:mulberry32(hashSeed(seed+':orders'))},events:[]};
   for(const k of Object.keys(STACKS))s.rng[k]=mulberry32(hashSeed(seed+':'+k));
   const sb=newAccount(s,'sandbox');
-  if(m.preDeploy)m.preDeploy.forEach((t,i)=>{sb.board[i]={gen:t,cl:1};});
+  if(m.chapter)m.preDeploy.forEach((t,i)=>{sb.board[[1,5,3][i]]={gen:t,cl:1};});
+  else if(m.preDeploy)m.preDeploy.forEach((t,i)=>{sb.board[i]={gen:t,cl:1};});
   else {sb.board[1]={gen:'net',cl:1};sb.board[5]={gen:'app',cl:1};}
   for(let i=0;i<m.orderSlots;i++)s.orders.push(nextOrder(s));
   return s;
 }
-function gainXp(s,n){s.xp+=n;while(s.xp>=xpNeed(s)){s.xp-=xpNeed(s);s.level++;s.energy=Math.min(MODES[s.mode].cap,s.energy+25);s.events.push(`Architect level ${s.level}: +25 energy, new blueprints`);}}
+/* Chapters keep their energy budgets exact, so a level-up there is just a title. */
+function gainXp(s,n){s.xp+=n;while(s.xp>=xpNeed(s)){s.xp-=xpNeed(s);s.level++;
+  if(MODES[s.mode].chapter){s.events.push(`Architect level ${s.level}`);continue;}
+  s.energy=Math.min(MODES[s.mode].cap,s.energy+25);s.events.push(`Architect level ${s.level}: +25 energy, new blueprints`);}}
 function spawnP(s,g){const p=[...CL[g.cl].p];if(agentFor(s,g.gen,'deploy')){const sh=Math.min(.25,p[0]);p[0]-=sh;p[1]+=sh;}return p;}
+const noteMade=(s,it)=>{if((s.made[it.chain]??-1)<it.lvl)s.made[it.chain]=it.lvl;return it;};
 function rollItem(s,acc,type,p){
-  const st=STACKS[type],rng=s.rng[type];
-  for(let t=0;t<6;t++){const r=rng(),lvl=r<p[0]?0:r<p[0]+p[1]?1:2,it={chain:pick(st.chains,rng),lvl};if(allowedIn(s,acc,it))return it;}
-  return {chain:st.chains[0],lvl:0};
+  const st=STACKS[type],rng=s.rng[type],sc=MODES[s.mode].script&&MODES[s.mode].script[type];
+  /* A chapter's scripted opening comes first; after that the seeded stream takes over. */
+  if(sc){const i=s.script[type]||0;if(i<sc.length){s.script[type]=i+1;return noteMade(s,{chain:sc[i][0],lvl:sc[i][1]});}}
+  for(let t=0;t<6;t++){const r=rng(),lvl=r<p[0]?0:r<p[0]+p[1]?1:2,it={chain:pick(st.chains,rng),lvl};if(allowedIn(s,acc,it))return noteMade(s,it);}
+  return noteMade(s,{chain:st.chains[0],lvl:0});
 }
 function mergeInto(s,board,from,to){
   const a=board[from];board[to]={chain:a.chain,lvl:a.lvl+1};board[from]=null;
+  noteMade(s,board[to]);s.stats.merges++;
   gainXp(s,10*(a.lvl+1));
   if(board[to].lvl===4&&!s.reached[a.chain]){s.reached[a.chain]=true;s.coins+=50;s.score+=100;
     s.events.push(`First ${itemDef(board[to])[1]} in the org: +100 pts`);}
@@ -292,7 +383,9 @@ const fail=msg=>({ok:false,msg,changed:[]});
 function apply(s,a){
   if(typeof a.ts!=='number'||a.ts<s.ts)return fail('Bad timestamp');
   const m=MODES[s.mode];
+  if(s.done)return fail('Chapter complete');
   if(m.limit!=null&&a.ts>m.limit)return fail('Time is up');
+  if(!allowed(s,a.t))return fail(ALL_VERBS.includes(a.t)?'Not available in this chapter':'Unknown action '+a.t);
   const acc=a.acc!=null?s.accounts[a.acc]:null;
   if(a.acc!=null&&!acc)return fail('No such account');
   const b=acc&&acc.board, changed=[];
@@ -302,7 +395,8 @@ function apply(s,a){
       const g=b&&b[a.idx];if(!g||!g.gen)return fail('Not a stack');
       if(s.energy<=0)return fail('Out of energy. Deliver an architecture to earn more.');
       const slot=nearestEmpty(b,a.idx);if(slot<0)return fail('Board is full. Merge, sell or share something.');
-      s.energy--;b[slot]=rollItem(s,acc,g.gen,spawnP(s,g));changed.push([a.acc,slot]);gainXp(s,1);break;}
+      s.energy--;s.stats.spent++;s.stats.spawns++;s.stats.spawnBy[g.gen]=(s.stats.spawnBy[g.gen]||0)+1;
+      b[slot]=rollItem(s,acc,g.gen,spawnP(s,g));changed.push([a.acc,slot]);gainXp(s,1);break;}
     case 'move':{
       if(!b||a.from===a.to)return fail('No move');
       const x=b[a.from],y=b[a.to];if(!x||a.to<0||a.to>=b.length)return fail('Nothing to move');
@@ -319,22 +413,22 @@ function apply(s,a){
       const used=[];for(const r of o.reqs)used.push(findItem(b,r.chain,r.lvl,used));
       used.forEach(i=>b[i]=null);
       const pay=Math.round(o.coins*deliveryMult(s,acc,o));
-      s.coins+=pay;s.score+=pay;s.energy=Math.min(m.cap,s.energy+o.energy);gainXp(s,o.xp);
+      s.coins+=pay;s.score+=pay;s.energy=Math.min(m.cap,s.energy+o.energy);s.stats.delivered++;gainXp(s,o.xp);
       msg=`${o.name} shipped from ${acc.name}: +${pay} pts, +${o.energy} energy`;
       s.orders[a.slot]=nextOrder(s);break;}
     case 'skip':{
       if(!s.orders[a.slot])return fail('No such order');
       if(s.coins<SKIP_COST)return fail(`Skipping costs ${SKIP_COST} coins`);
-      s.coins-=SKIP_COST;s.orders[a.slot]=nextOrder(s);break;}
+      s.coins-=SKIP_COST;s.stats.skips++;s.orders[a.slot]=nextOrder(s);break;}
     case 'decommission':{
       /* Tier-5 services are terminal: they cannot merge and few blueprints want them.
          Retiring one frees the cell and converts it back into coins and energy. */
       const it=b&&b[a.idx];if(!it||it.gen||it.lvl<4)return fail('Only a tier-5 service can be decommissioned');
-      b[a.idx]=null;s.coins+=DECOM_COINS;
+      b[a.idx]=null;s.coins+=DECOM_COINS;s.stats.decoms++;
       msg=`${itemDef(it)[1]} decommissioned: +${DECOM_COINS} coins`;break;}
     case 'sell':{
       const it=b&&b[a.idx];if(!it||it.gen)return fail('Nothing to sell');
-      s.coins+=sellPrice(it.lvl);b[a.idx]=null;break;}
+      s.coins+=sellPrice(it.lvl);s.stats.sells++;b[a.idx]=null;break;}
     case 'buy':{
       const price=packPrice(s);
       if(s.coins<price)return fail(`Need ${price} coins`);
@@ -342,13 +436,13 @@ function apply(s,a){
     case 'upgrade':{
       const g=b&&b[a.idx];if(!g||!g.gen||g.cl>=3)return fail('Cannot upgrade');
       const cost=CL_COST[g.cl+1];if(s.coins<cost)return fail(`Need ${cost} coins`);
-      s.coins-=cost;g.cl++;changed.push([a.acc,a.idx]);msg=`${STACKS[g.gen].name} upgraded to ${CL[g.cl].name}`;break;}
+      s.coins-=cost;g.cl++;s.stats.upgrades++;changed.push([a.acc,a.idx]);msg=`${STACKS[g.gen].name} upgraded to ${CL[g.cl].name}`;break;}
     case 'share':{
       const it=b&&b[a.idx],dst=s.accounts[a.to];if(!it||it.gen||!dst||dst===acc)return fail('Cannot share that');
       if(!allowedIn(s,dst,it))return fail(`Guardrail: ${itemDef(it)[1]} is denied in ${dst.name}`);
       if(s.energy<=0)return fail('Sharing via RAM costs 1 energy');
       const slot=nearestEmpty(dst.board,Math.floor(dst.board.length/2));if(slot<0)return fail(`${dst.name} board is full`);
-      s.energy--;dst.board[slot]=it;b[a.idx]=null;changed.push([a.to,slot]);msg=`${itemDef(it)[1]} shared to ${dst.name}`;break;}
+      s.energy--;s.stats.spent++;dst.board[slot]=it;b[a.idx]=null;changed.push([a.to,slot]);msg=`${itemDef(it)[1]} shared to ${dst.name}`;break;}
     case 'vend':{
       if(!OUS[a.ou]||a.ou==='sandbox')return fail('No such OU');
       if(s.accounts.length>=MAX_ACCOUNTS)return fail('Account limit reached');
@@ -357,6 +451,7 @@ function apply(s,a){
     case 'stack':{
       if(!b||!STACKS[a.type])return fail('No such stack');
       if(!stackUnlocked(s,a.type))return fail(`${TIERS[STACK_TIER[a.type]].name} level is locked`);
+      if(m.stacks&&!m.stacks.includes(a.type))return fail('That stack is not part of this chapter');
       if(!allowedIn(s,acc,{gen:a.type}))return fail('Guardrail: App stacks are denied in this OU');
       const cost=b.some(it=>it&&it.gen)?STACK_COST:0;if(s.coins<cost)return fail(`Need ${cost} coins`);
       const slot=b.indexOf(null);if(slot<0)return fail('Board is full');
@@ -411,6 +506,7 @@ function apply(s,a){
     default:return fail('Unknown action '+a.t);
   }
   s.ts=a.ts;checkWin(s);
+  if(m.chapter&&!s.done&&goalMet(s)){s.done=true;s.events.push('Chapter complete');}
   return {ok:true,msg,changed};
 }
 
@@ -421,7 +517,7 @@ function replay(seed,mode,actions){
   return {ok:rejected.length===0,score:s.score,level:s.level,ts:s.ts,rejected,state:s};
 }
 
-return {COLS,MODES,TIERS,STACK_TIER,DECOM_COINS,packPrice,anyMerge,CHAINS,STACKS,STACK_GLYPH,CL,CL_COST,AGENTS,AGENT_GLYPH,OUS,BLUEPRINTS,STACK_COST,SCP_COST,ENERGY_PRICE,ENERGY_PACK,SKIP_COST,TICK_MS,MAX_ACCOUNTS,
+return {CAMPAIGN,CHAPTER_IDS,ALL_VERBS,allowed,goalList,starList,goalMet,maxCl,bpByName,COLS,MODES,TIERS,STACK_TIER,DECOM_COINS,packPrice,anyMerge,CHAINS,STACKS,STACK_GLYPH,CL,CL_COST,AGENTS,AGENT_GLYPH,OUS,BLUEPRINTS,STACK_COST,SCP_COST,ENERGY_PRICE,ENERGY_PACK,SKIP_COST,TICK_MS,MAX_ACCOUNTS,
   create,apply,replay,isOver,unlockFns,xpNeed,sellPrice,itemDef,findItem,orgHas,ouMult,ouRule,vendCost,guardrailBlock,allowedIn,hasAll,canDeliver,
   chainTier,bpTier,tierUnlocked,stackUnlocked,nextTier,deliveryMult};
 });

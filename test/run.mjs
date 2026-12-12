@@ -1,6 +1,7 @@
-// Plays a greedy bot for both modes, then checks: replay reproduces the score, tampered logs are rejected,
+// Plays a greedy bot for every trial mode, then checks: replay reproduces the score, tampered logs are rejected,
 // two players on one seed see identical queues, different seeds differ.
 import {createRequire} from 'node:module';
+import {chapterBot} from './chapterbot.mjs';
 const Engine = createRequire(import.meta.url)('../src/engine.js');
 
 let failures = 0;
@@ -38,7 +39,7 @@ function bot(seed, mode, steps = 1500) {
   return {score: s.score, level: s.level, log, over: Engine.isOver(s), ts};
 }
 
-for (const mode of ['energy', 'time', 'lightning', 'extended']) {
+for (const mode of ['energy', 'time', 'lightning', 'capstone']) {
   const seed0='2026-09-13';
   const r = bot(seed0, mode);
   const rp = Engine.replay(seed0, mode, r.log);
@@ -100,7 +101,40 @@ for (const mode of ['energy', 'time', 'lightning', 'extended']) {
   check('milestone survives decommission', reachedBefore && !!s3.reached.network);
   console.log(`  milestone survives decommission: ${reachedBefore && !!s3.reached.network}`);
   // agent shifts are finite in untimed modes
-  console.log(`  untimed agent-shift caps: energy ${Engine.MODES.energy.maxTicks}, extended ${Engine.MODES.extended.maxTicks}`);
+  console.log(`  untimed agent-shift caps: energy ${Engine.MODES.energy.maxTicks}, capstone ${Engine.MODES.capstone.maxTicks}`);
+}
+
+// --- campaign chapters ---
+{
+  console.log('\n=== campaign chapters ===');
+  for (const id of Engine.CHAPTER_IDS) {
+    const m = Engine.MODES[id];
+    const r = chapterBot(id);
+    check(`${id}: bot completes the chapter`, r.done && r.over === 'goal');
+    check(`${id}: replay reproduces the run`, r.replayOk);
+    console.log(`  ${m.num} ${m.name}: done=${r.done} score=${r.score} spent=${r.spent} stars=${r.stars} replay=${r.replayOk}`);
+    // fixed seed: whatever seed the client sends, everyone plays the same chapter
+    const a = Engine.create('alice', id), b = Engine.create('bob', id);
+    check(`${id}: chapter ignores the client seed`, JSON.stringify(a.orders) === JSON.stringify(b.orders) && a.seed === m.seed);
+    // scripted opening requests come first
+    check(`${id}: opening requests follow the script`, m.orders.slice(0, m.orderSlots).every((n, i) => a.orders[i].name === n));
+    // verbs outside the chapter are rejected
+    const banned = Engine.ALL_VERBS.filter(v => !m.verbs.includes(v));
+    const tries = banned.map(t => Engine.replay(m.seed, id, [{t, acc: 0, idx: 1, slot: 0, ou: 'workloads', type: 'sec', k: 'kiro', lvl: 2, ts: 1}]));
+    check(`${id}: locked actions rejected (${banned.join(',')})`, tries.every(x => !x.ok && x.rejected[0].msg === 'Not available in this chapter'));
+    // nothing is accepted after the goal is met
+    check(`${id}: three stars defined`, Engine.starList(a).length === 3);
+  }
+  // scripted spawns: chapter 1.2's App stack opens EC2, EC2, EBS, EBS
+  const s = Engine.create('x', 'ch1-2'); const appIdx = s.accounts[0].board.findIndex(it => it && it.gen === 'app'); const got = [];
+  for (let i = 0; i < 4; i++) { const before = s.accounts[0].board.map(x => x); Engine.apply(s, {t: 'spawn', acc: 0, idx: appIdx, ts: i}); const k = s.accounts[0].board.findIndex((x, j) => x && !before[j]); got.push(Engine.itemDef(s.accounts[0].board[k])[0]); }
+  check('ch1-2: scripted App spawns', got.join(',') === 'EC2,EC2,EBS,EBS');
+  console.log(`  1.2 opening App spawns: ${got.join(', ')}`);
+  // once the goal is met, the run is closed
+  const done = Engine.create('x', 'ch1-1'); done.done = true;
+  check('finished chapter rejects further actions', !Engine.apply(done, {t: 'spawn', acc: 0, idx: 1, ts: 1}).ok);
+  // trials have no verb restrictions or goals
+  check('trials have no goal', Engine.goalList(Engine.create('x', 'energy')).length === 0 && !Engine.isOver(Engine.create('x', 'energy')));
 }
 
 const q = seed => { const s = Engine.create(seed, 'energy'); const names = s.orders.map(o => o.name); for (let i = 0; i < 6; i++) { Engine.apply(s, {t: 'skip', ts: i, slot: 0}); s.coins += 40; } return names.join(', '); };

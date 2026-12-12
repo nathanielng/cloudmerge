@@ -115,7 +115,26 @@
   .sheet .close{width:100%;margin-top:8px}
   .row{display:flex;gap:8px}
   .row .btn{flex:1}
-  @media (prefers-reduced-motion:reduce){.pop,.shake{animation:none}.toast{transition:none}}
+  .row a.btn{text-align:center;text-decoration:none;display:flex;align-items:center;justify-content:center}
+  .goal{display:flex;gap:6px;flex-wrap:wrap}
+  .goal span{font-size:11px;font-weight:600;padding:4px 8px;border-radius:12px;background:var(--card);border:1px solid var(--grid);color:var(--ink-soft)}
+  .goal span.done{background:#E4F5EC;border-color:#BFE6D1;color:var(--ok)}
+  .coach{display:flex;align-items:flex-start;gap:8px;background:#FFF7E6;border:1px solid #F1D9A6;border-radius:12px;padding:8px 10px;font-size:12.5px;line-height:1.4;min-height:54px}
+  .coach .grow{flex:1;min-width:0}
+  .coach b{display:block;font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--coin);margin-bottom:1px}
+  .coach button{border:0;background:none;color:var(--ink-soft);font-size:11px;text-decoration:underline;cursor:pointer;padding:0;white-space:nowrap}
+  .coach.quiet{background:var(--card);border-color:var(--grid);color:var(--ink-soft)}
+  .coach-hi{position:relative;z-index:1;animation:coach 1.4s ease-in-out infinite;outline:2px solid var(--coin)!important;outline-offset:1px!important}
+  @keyframes coach{0%,100%{box-shadow:0 0 0 0 rgba(201,138,18,.55)}50%{box-shadow:0 0 0 6px rgba(201,138,18,0)}}
+  .stars{display:flex;gap:6px;margin:6px 0 8px}
+  .stars svg{width:34px;height:34px}
+  .starlist{list-style:none;margin:0 0 10px;padding:0;font-size:13px;color:var(--ink-soft);line-height:1.6}
+  .starlist li::before{content:'○ ';color:var(--grid)}
+  .starlist li.got{color:var(--ink)}
+  .starlist li.got::before{content:'● ';color:var(--coin)}
+  a.icon-btn{display:inline-flex;align-items:center;text-decoration:none}
+  .hidden{display:none!important}
+  @media (prefers-reduced-motion:reduce){.pop,.shake,.coach-hi{animation:none}.toast{transition:none}}
 </style>
 </head>
 <body>
@@ -126,10 +145,12 @@
     <div class="stat"><svg viewBox="0 0 20 20" fill="none" stroke="var(--energy)" stroke-width="2"><path d="M11 2 5 11h5l-1 7 6-9h-5z"/></svg><span id="energy">0</span><span class="sub" id="clock"></span></div>
     <div class="stat"><svg viewBox="0 0 20 20" fill="none" stroke="var(--ink)" stroke-width="2"><path d="M10 2l2.4 5 5.6.8-4 3.9.9 5.5L10 14.6 5.1 17.2l.9-5.5-4-3.9L7.6 7z"/></svg><span id="score">0</span></div>
   </header>
-  <div class="lvl-row"><span>Architect <b id="level">L1</b></span><div class="bar"><i id="xpbar"></i></div><span id="xptxt"></span><button class="icon-btn" id="teamBtn">Team</button><button class="icon-btn" id="helpBtn" aria-label="How to play">?</button></div>
+  <div class="lvl-row"><span>Architect <b id="level">L1</b></span><div class="bar"><i id="xpbar"></i></div><span id="xptxt"></span><a class="icon-btn hidden" id="mapBtn" href="campaign.html">Map</a><button class="icon-btn" id="teamBtn">Team</button><button class="icon-btn" id="helpBtn" aria-label="How to play">?</button></div>
+  <div class="goal hidden" id="goal"></div>
   <div class="orders" id="orders"></div>
   <div class="tabs" id="tabs"></div>
   <div class="acct" id="acct"></div>
+  <div class="coach hidden" id="coach" aria-live="polite"></div>
   <div id="board"></div>
   <div class="info" id="info"></div>
 </div>
@@ -141,11 +162,22 @@
 <script>
 const E=CloudMergeEngine, COLS=E.COLS;
 const Q=new URLSearchParams(location.search);
-const SEED=Q.get('seed')||new Date().toISOString().slice(0,10);
 const DEFAULT_MODE='energy';/*MODE*/
 const MODE=E.MODES[Q.get('mode')]?Q.get('mode'):DEFAULT_MODE;
+const M=E.MODES[MODE], CH=!!M.chapter;
+const SEED=M.seed||Q.get('seed')||new Date().toISOString().slice(0,10);   /* chapters pin their own seed */
 const API=Q.get('api')||'';            /* e.g. ?api=https://xxxx.execute-api.ap-southeast-1.amazonaws.com */
-let G=E.create(SEED,MODE), LOG=[], t0=Date.now(), cur=0, selected=null, popSet=new Set(), over=null;
+/* Browser storage holds per-viewer conveniences only: campaign stars, the tips switch, and the run in
+   progress so a refresh doesn't lose it. Every access is guarded; the game works without it. */
+const store={
+  get(k,d){try{const v=localStorage.getItem('cloudmerge.'+k);return v==null?d:JSON.parse(v);}catch{return d;}},
+  set(k,v){try{localStorage.setItem('cloudmerge.'+k,JSON.stringify(v));}catch{}},
+  del(k){try{localStorage.removeItem('cloudmerge.'+k);}catch{}}
+};
+let G=E.create(SEED,MODE), LOG=[], t0=Date.now(), cur=0, selected=null, popSet=new Set(), over=null, started=false, inspected=false;
+const can=v=>E.allowed(G,v);
+const fmt=ms=>`${Math.floor(ms/60000)}:${String(Math.floor(ms%60000/1000)).padStart(2,'0')}`;
+const link=mode=>'?'+new URLSearchParams(API?{mode,api:API}:{mode});
 
 const $=s=>document.querySelector(s);
 const svg=g=>`<svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">${g}</svg>`;
@@ -154,21 +186,88 @@ function toast(msg){const t=$('#toast');t.textContent=msg;t.classList.add('show'
 
 /* Every state change goes through here: apply to the engine, log if accepted, render. */
 function act(a){
-  if(over)return false;
+  if(over||!started)return false;
   a.ts=Date.now()-t0;
   const r=E.apply(G,a);
   if(!r.ok){toast(r.msg);return false;}
-  LOG.push(a);
+  LOG.push(a);saveRun();
   r.changed.forEach(([ai,i])=>{if(ai===cur)popSet.add(i);});
   const ev=G.events.splice(0);
-  if(r.msg)toast(r.msg);else if(ev.length)toast(ev[ev.length-1]);
+  /* Milestones beat routine messages, so a first tier 5 or a finished chapter is never hidden by a merge toast. */
+  const key=ev.find(e=>/^(First|Well-Architected|Chapter)/.test(e));
+  if(key||r.msg||ev.length)toast(key||r.msg||ev[ev.length-1]);
   if(a.t==='vend'){cur=G.accounts.length-1;}
   selected=null;render();return true;
 }
 
 /* ---------- sheets ---------- */
 function openSheet(html,noClose){$('#sheet').innerHTML=html+(noClose?'':'<button class="btn primary close" id="closeBtn">Back to the board</button>');$('#modal').classList.add('open');}
-function closeSheet(){if(over)return;$('#modal').classList.remove('open');}
+function closeSheet(){if(over)return;$('#modal').classList.remove('open');begin();}
+
+/* ---------- run lifecycle ---------- */
+function begin(){if(started)return;started=true;t0=Date.now();store.set('seen',1);}
+function saveRun(){store.set('run',{mode:MODE,seed:SEED,t0,log:LOG});}
+function tryResume(){
+  const r=store.get('run',null);
+  if(!r||r.mode!==MODE||r.seed!==SEED||!Array.isArray(r.log)||!r.log.length)return false;
+  const rp=E.replay(SEED,MODE,r.log);
+  if(!rp.ok||E.isOver(rp.state)){store.del('run');return false;}
+  G=rp.state;G.events.length=0;LOG=r.log;
+  /* A clock keeps running while you're away; an untimed run picks up where its log stopped. */
+  t0=M.limit!=null?r.t0:Date.now()-G.ts;started=true;return true;
+}
+function recordChapter(){
+  if(!CH||over!=='goal')return;
+  const p=store.get('campaign',{}),got=E.starList(G).filter(x=>x.got).length,old=p[MODE]||{stars:0,score:0};
+  p[MODE]={stars:Math.max(old.stars,got),score:Math.max(old.score,G.score)};store.set('campaign',p);
+}
+
+/* ---------- coaching (campaign only; never logged, never affects the score) ---------- */
+const hintsOn=()=>store.get('hints',true);
+const cellEls=idx=>idx.map(i=>$('#board').children[i]).filter(Boolean);
+const cellsWhere=f=>cellEls(A().board.map((it,i)=>it&&f(it)?i:-1).filter(i=>i>=0));
+const stackCells=t=>cellsWhere(it=>it.gen===t);
+const selIs=f=>selected!=null&&!!A().board[selected]&&f(A().board[selected]);
+function pairCells(){const b=A().board;
+  for(let x=0;x<b.length;x++){const it=b[x];if(!it||it.gen||it.lvl>=4)continue;const y=E.findItem(b,it.chain,it.lvl,[x]);if(y>=0)return cellEls([x,y]);}
+  return [];}
+const all=sel=>[...document.querySelectorAll(sel)];
+const COACH={
+  'ch1-1':[
+    {done:s=>s.stats.spawns>=2, text:'Tap the Network stack to deploy a Subnet. Each tap costs 1 energy.', hi:()=>stackCells('net')},
+    {done:s=>s.stats.merges>=1, text:'Two Subnets. Drag one onto the other, or tap one and then the other, to merge them into a VPC.', hi:pairCells},
+    {done:s=>s.stats.delivered>=1, text:'The request wants a Subnet and a VPC. Its chips turn green as each one lands on your board. Tap the stack for one more Subnet.', hi:()=>stackCells('net')},
+    {done:s=>s.stats.delivered>=2, text:'Shipped. Deliveries pay points and refund energy. The next customer wants two VPCs: four Subnets, merged in pairs.', hi:pairCells}],
+  'ch1-2':[
+    {done:s=>(s.stats.spawnBy.app||0)>=2, text:'This is your App stack. One stack, two chains: it deploys compute (EC2) and storage (EBS). Tap it.', hi:()=>stackCells('app')},
+    {done:()=>inspected, text:'Tap any service once to see what it is and what two of them merge into.', hi:()=>cellsWhere(it=>!it.gen).slice(0,1)},
+    {done:s=>s.stats.delivered>=1, text:'Two requests are open. Pick either: two EC2s make an Auto Scaling group, two Subnets make a VPC.', hi:pairCells},
+    {done:s=>s.stats.delivered>=3, text:'Each request you ship is replaced by the next one in the queue. Ship three to finish the chapter.'}],
+  'ch1-3':[
+    {done:s=>s.stats.delivered>=1, text:'Only 20 energy, and it never refills by itself. The ⚡ on each request is what you get back when you ship it.', hi:()=>all('.order .reward i')},
+    {when:s=>s.energy<=6, done:s=>s.buys>=1||s.energy>6, text:'Running low. Sell a spare service for coins (tap it, then Sell), then buy an energy pack. Packs cost more each time.', hi:()=>all('#buyE,#sellBtn')},
+    {when:s=>s.coins>=E.SKIP_COST, done:s=>s.stats.skips>=1||s.stats.delivered>=3, text:'Not every request is worth building. Skip one you don\'t want for 40 coins and a new one takes its place.', hi:()=>all('.skip')},
+    {done:s=>s.stats.delivered>=5, text:'Big requests score more; cheap ones keep you going. Score 800 for the third star.'}],
+  'ch1-4':[
+    {done:s=>s.coins>=E.CL_COST[2]||E.maxCl(s)>=2, text:'Your stacks run plain CloudFormation (L1 constructs), so they only deploy tier-1 services. Ship a request to earn coins for an upgrade.'},
+    {done:s=>E.maxCl(s)>=2, text:'Select the Network stack and upgrade it to CDK L2 for 120 coins. L2 constructs deploy VPCs as well as Subnets.', hi:()=>selIs(it=>it.gen==='net')?all('#upBtn'):stackCells('net')},
+    {done:s=>(s.made.network??-1)>=4, text:'Climb the Networking chain: Subnet, VPC, Internet Gateway, NAT Gateway, Transit Gateway. Ship requests on the way for the score star.', hi:pairCells},
+    {done:s=>s.stats.decoms>=1, text:'A Transit Gateway is tier 5: your first one paid a 100-point bonus, and it cannot merge further. Select it and decommission it for 220 coins.', hi:()=>selIs(it=>!it.gen&&it.lvl===4)?all('#decomBtn'):cellsWhere(it=>!it.gen&&it.lvl===4)}]
+};
+function renderCoach(){
+  const el=$('#coach');all('.coach-hi').forEach(x=>x.classList.remove('coach-hi'));
+  if(!COACH[MODE]||!hintsOn()||over){el.classList.add('hidden');return;}
+  el.classList.remove('hidden');
+  const ready=G.orders.findIndex(o=>E.canDeliver(G,A(),o));
+  let text='',hi=[];
+  if(ready>=0){text=`Everything for ${G.orders[ready].name} is on your board. Tap Deliver.`;hi=all(`.deliver[data-o="${ready}"]`);}
+  else{const st=COACH[MODE].find(x=>!x.done(G)&&(!x.when||x.when(G)));if(st){text=st.text;hi=st.hi?st.hi():[];}}
+  const left=E.goalList(G).filter(g=>!g.done).map(g=>g.label).join(' · ');
+  el.classList.toggle('quiet',!text);
+  el.innerHTML=`<div class="grow">${text?`<b>Tip</b>${text}`:`<b>Goal</b>${left}`}</div><button id="hideTips">Hide tips</button>`;
+  hi.forEach(x=>x.classList.add('coach-hi'));
+}
+
 function factorySheet(){
   const cost=E.vendCost(G),full=G.accounts.length>=E.MAX_ACCOUNTS;
   openSheet(`<h2>Account Factory</h2><p>Control Tower vends a new account into an organizational unit. The OU sets guardrails and the reward multiplier. Each account is its own board.</p>`+
@@ -197,9 +296,29 @@ function tierSheet(){
       return `<div class="choice ${have?'hired':''}"><div class="grow"><div class="t">Level ${l}: ${t.name}</div><div class="d">${t.blurb} ${t.stacks.map(x=>E.STACKS[x].name).join(', ')}.</div>${have||next?'':`<div class="d lock">Unlock level ${lvl-1} first</div>`}</div>
       ${have?`<span class="btn" style="color:var(--ok);border-color:var(--ok)">Open</span>`:`<button class="btn" data-act="unlock" data-lvl="${l}" ${next&&G.coins>=t.cost?'':'disabled'}>${t.cost} coins</button>`}</div>`;}).join(''));
 }
+const chainsHTML=keys=>keys.map(k=>{const ch=E.CHAINS[k];return `<div class="chain" style="--c:${ch.c}"><h3>${ch.name}</h3><div class="steps">${ch.items.map((d,i)=>`<div class="step">${svg(d[2])}<span>${d[1]}</span></div>`+(i<4?'<span class="arrow">›</span>':'')).join('')}</div></div>`;}).join('');
+const goalStarsHTML=()=>`<h4>Goal</h4><ul class="starlist">${E.goalList(G).map(g=>`<li class="${g.done?'got':''}">${g.label}</li>`).join('')}</ul>
+  <h4>Stars</h4><ul class="starlist">${E.starList(G).map(x=>`<li>${x.label}</li>`).join('')}</ul>`;
+function chapterHelp(){
+  const ids=E.CHAPTER_IDS,notes=ids.slice(0,ids.indexOf(MODE)+1).map(id=>E.MODES[id].note).reverse();
+  openSheet(`<h2>Field notes</h2><p>Chapter ${M.num}, ${M.name}. ${M.intro}</p>${goalStarsHTML()}`+
+    notes.map(([t,x])=>`<h4>${t}</h4><p>${x}</p>`).join('')+
+    `<h4>Tips</h4><p>Tips point at the next thing to try. They never change your score.</p><button class="btn" id="tipsBtn">${hintsOn()?'Turn tips off':'Turn tips on'}</button>`+
+    `<h4>Chains in this chapter</h4>`+chainsHTML([...new Set(M.stacks.flatMap(t=>E.STACKS[t].chains))]));
+}
+function introSheet(){
+  openSheet(`<h2>Chapter ${M.num}: ${M.name}</h2><p>${M.intro}</p>${goalStarsHTML()}<button class="btn primary close" id="closeBtn">Start</button>`,true);
+}
+function quickSheet(){
+  openSheet(`<h2>New to CloudMerge?</h2><p>Tap a stack to deploy a service for 1 energy. Drag two identical services together to merge them up a tier. Deliver what a customer asks for to earn points and energy back.</p>
+  <p>The campaign teaches the rest one idea at a time, if you'd rather ease in. Your progress there is saved in this browser.</p>
+  <div class="row"><a class="btn" href="campaign.html">Start the campaign</a><button class="btn primary" id="closeBtn">Play this run</button></div>`,true);
+}
 function helpSheet(){
+  if(CH)return chapterHelp();
   const m=E.MODES[MODE];
   openSheet(`<h2>How to play</h2>
+  <p>New here? The <a href="campaign.html">campaign</a> teaches one idea per chapter.</p>
   <p>Tap a stack to spawn a service (1 energy). Drag two identical services together to merge them up a tier. Deliver the architecture each customer asks for: that is where points and energy come from. Reaching tier 5 in a chain for the first time pays a one-off bonus, and once reached it stays on your record — get all ten and you are Well-Architected.</p>
   <h4>Top-tier services</h4><p>A tier-5 service cannot merge any further, so it either goes out in a delivery or gets decommissioned for ${E.DECOM_COINS} coins. Leaving them parked clogs the board. Energy packs get dearer each time you buy one and your agents only work a set number of shifts, so deliveries, not coins, are what keep a run alive.</p>
   <h4>${m.name}</h4><p>${m.desc} ${m.limit!=null?'The run ends when the clock does.':'The run ends when you have no energy, nothing deliverable and no coins for an energy pack.'}</p>
@@ -208,15 +327,29 @@ function helpSheet(){
   <h4>Stacks and CDK</h4><p>Every stack is CloudFormation scoped to one layer. Upgrading from L1 constructs to L2 and L3 raises the tier of what it spawns.</p>
   <h4>Landing zone</h4><p>Control Tower's Account Factory vends accounts into OUs, each a separate board with guardrails and a reward multiplier. Attach an SCP to an OU to tighten the rule and raise the multiplier. Later blueprints must ship from a specific OU. Share services between accounts with RAM.</p>
   <h4>Fair play</h4><p>Everyone on the same seed gets the same request queue and the same spawn sequence from each stack, so only decisions differ. Your run is recorded as an action log; a verifier replays it against the seed before a score counts. Seed ${SEED}. Add ?seed=anything&mode=time to the URL to race a friend.</p>
-  <h4>Chains</h4>`+
-  Object.entries(E.CHAINS).map(([k,ch])=>`<div class="chain" style="--c:${ch.c}"><h3>${ch.name}</h3><div class="steps">${ch.items.map((d,i)=>`<div class="step">${svg(d[2])}<span>${d[1]}</span></div>`+(i<4?'<span class="arrow">›</span>':'')).join('')}</div></div>`).join(''));
+  <h4>Chains</h4>`+chainsHTML(Object.keys(E.CHAINS)));
 }
 function runPayload(){return {seed:SEED,mode:MODE,score:G.score,level:G.level,actions:LOG,client:'cloudmerge-web'};}
+const starSvg=on=>`<svg viewBox="0 0 20 20" fill="${on?'var(--coin)':'none'}" stroke="${on?'var(--coin)':'var(--grid)'}" stroke-width="1.6" stroke-linejoin="round"><path d="M10 2l2.4 5 5.6.8-4 3.9.9 5.5L10 14.6 5.1 17.2l.9-5.5-4-3.9L7.6 7z"/></svg>`;
+const submitHTML=()=>API?`<input id="player" placeholder="Your name for the leaderboard" maxlength="24"><button class="btn primary" id="submitBtn" style="width:100%;margin-bottom:8px">Submit run for verification</button><div id="lb"></div>`:'';
+function chapterOverSheet(){
+  const won=over==='goal',ids=E.CHAPTER_IDS,next=ids[ids.indexOf(MODE)+1],stars=E.starList(G),n=stars.filter(x=>x.got).length;
+  const goals=E.goalList(G);
+  openSheet((won
+    ?`<h2>Chapter ${M.num} complete</h2><div class="stars" role="img" aria-label="${n} of ${stars.length} stars">${stars.map((x,i)=>starSvg(i<n)).join('')}</div>
+      <ul class="starlist">${stars.map(x=>`<li class="${x.got?'got':''}">${x.label}</li>`).join('')}</ul><div class="big">${G.score} pts</div>
+      <p>${G.stats.spent} energy used in ${fmt(G.ts)}.${next?'':' That is the end of Act 1 for now; Acts 2 to 4 are on the way. The Capstone is open on the map.'}</p>`
+    :`<h2>Out of energy</h2><ul class="starlist">${goals.map(g=>`<li class="${g.done?'got':''}">${g.label}${g.need>1?` (${g.have}/${g.need})`:''}</li>`).join('')}</ul>
+      <p>Energy only comes back from deliveries. Requests with a bigger ⚡ refund keep a run going longer, and every spawn you don't need is energy gone.</p>`)+
+    submitHTML()+
+    `<div class="row">${won&&next?`<a class="btn primary" href="${link(next)}">Next: ${E.MODES[next].num}</a>`:''}<button class="btn${won?'':' primary'}" id="againBtn">${won?'Replay':'Try again'}</button><a class="btn" href="campaign.html">Map</a></div>`,true);
+}
 function overSheet(){
+  if(CH)return chapterOverSheet();
   const why=over==='time'?'Time is up.':'Out of energy with nothing left to deliver.';
   openSheet(`<h2>Run complete</h2><p>${why} ${E.MODES[MODE].name} on seed ${SEED}, ${LOG.length} actions.</p><div class="big">${G.score} pts</div><p>Architect level ${G.level}.</p>
-  ${API?`<input id="player" placeholder="Your name for the leaderboard" maxlength="24"><button class="btn primary" id="submitBtn" style="width:100%;margin-bottom:8px">Submit run for verification</button><div id="lb"></div>`:''}
-  <div class="row"><button class="btn" id="copyBtn">Copy run log</button><button class="btn" id="againBtn">New run</button></div>`,true);
+  ${submitHTML()}
+  <div class="row"><button class="btn" id="copyBtn">Copy run log</button><button class="btn" id="againBtn">New run</button>${M.campaign?'<a class="btn" href="campaign.html">Map</a>':''}</div>`,true);
 }
 async function submitRun(){
   const name=($('#player').value||'anon').trim();const btn=$('#submitBtn');btn.disabled=true;btn.textContent='Verifying…';
@@ -238,16 +371,23 @@ function itemHTML(it,extra=''){
 }
 function render(){
   const acc=A(),board=acc.board,ou=E.OUS[acc.ou],m=E.MODES[MODE];
-  $('#modeLbl').textContent=`${m.name} · seed ${SEED}`;
+  $('#modeLbl').textContent=CH?`Chapter ${M.num} · ${M.name}`:M.campaign?`${m.name} · campaign`:`${m.name} · seed ${SEED}`;
+  $('#mapBtn').classList.toggle('hidden',!(CH||M.campaign));
+  $('#teamBtn').classList.toggle('hidden',!can('hire'));
+  /* Chapters that haven't introduced accounts yet show one board and nothing about OUs. */
+  const showOrg=!CH||can('vend');
+  $('#tabs').classList.toggle('hidden',!showOrg);$('#acct').classList.toggle('hidden',!showOrg);
+  $('#goal').classList.toggle('hidden',!CH);
+  if(CH)$('#goal').innerHTML=E.goalList(G).map(g=>`<span class="${g.done?'done':''}">${g.done?'✓ ':''}${g.label}${g.need>1?` ${g.have}/${g.need}`:''}</span>`).join('');
   $('#coins').textContent=G.coins;$('#energy').textContent=G.energy;$('#score').textContent=G.score;
   $('#level').textContent='L'+G.level;$('#xptxt').textContent=`${G.xp} / ${E.xpNeed(G)} XP`;
   $('#xpbar').style.width=(100*G.xp/E.xpNeed(G))+'%';
 
   $('#tabs').innerHTML=G.accounts.map((a,i)=>`<button class="tab ${i===cur?'on':''}" data-tab="${i}" style="--oc:${E.OUS[a.ou].c}"><span class="dot"></span>${a.name}</button>`).join('')+
-    (G.accounts.length<E.MAX_ACCOUNTS?`<button class="tab add" id="vendBtn">+ Account</button>`:'');
-  const scpBtn=ou.scp&&!G.scps[acc.ou]?`<button class="btn" id="scpBtn">SCP ${E.SCP_COST}</button>`:'';
+    (G.accounts.length<E.MAX_ACCOUNTS&&can('vend')?`<button class="tab add" id="vendBtn">+ Account</button>`:'');
+  const scpBtn=ou.scp&&!G.scps[acc.ou]&&can('scp')?`<button class="btn" id="scpBtn">SCP ${E.SCP_COST}</button>`:'';
   const tierBtn=E.MODES[MODE].tiers?`<button class="btn" id="tierBtn">${E.nextTier(G)?'Levels: L'+E.nextTier(G)+' for '+E.TIERS[E.nextTier(G)].cost:'All levels open'}</button>`:'';
-  $('#acct').innerHTML=`<div class="grow"><b style="color:${ou.c}">${ou.name}</b> ${E.ouRule(G,acc.ou)}</div>${tierBtn}${scpBtn}<button class="btn" id="stackBtn">Deploy stack</button>`;
+  $('#acct').innerHTML=`<div class="grow"><b style="color:${ou.c}">${ou.name}</b> ${E.ouRule(G,acc.ou)}</div>${tierBtn}${scpBtn}${can('stack')?'<button class="btn" id="stackBtn">Deploy stack</button>':''}`;
 
   const b=$('#board');b.style.setProperty('--oc',ou.c);
   if(b.children.length!==board.length){b.innerHTML='';for(let i=0;i<board.length;i++){const c=document.createElement('div');c.className='cell';c.dataset.idx=i;b.appendChild(c);}}
@@ -263,16 +403,17 @@ function render(){
     <div class="reqs">${o.reqs.map(r=>{const d=E.CHAINS[r.chain].items[r.lvl];const have=E.findItem(board,r.chain,r.lvl)>=0;
       return `<span class="req ${have?'have':''}" style="color:${have?'':E.CHAINS[r.chain].c}">${svg(d[2])}${d[0]}</span>`;}).join('')}</div>
     ${block?`<div class="block">${block}</div>`:''}
-    <div class="foot"><span class="reward">${Math.round(o.coins*E.deliveryMult(G,acc,o))} pts <i>+${o.energy}⚡</i><br><button class="skip" data-skip="${i}">skip for ${E.SKIP_COST}</button></span><button class="deliver" data-o="${i}" ${ok?'':'disabled'}>Deliver</button></div></div>`;}).join('');
+    <div class="foot"><span class="reward">${Math.round(o.coins*E.deliveryMult(G,acc,o))} pts <i>+${o.energy}⚡</i>${can('skip')?`<br><button class="skip" data-skip="${i}">skip for ${E.SKIP_COST}</button>`:''}</span><button class="deliver" data-o="${i}" ${ok?'':'disabled'}>Deliver</button></div></div>`;}).join('');
 
   const info=$('#info'),it=selected!=null?board[selected]:null;
-  if(!it)info.innerHTML=`<div class="grow"><div class="name">Tap a stack to spawn a service</div><div class="desc">Drag, or tap then tap, matching services to merge. Request ${G.qpos} of the queue.</div></div><button class="btn" id="buyE">+${E.ENERGY_PACK} energy for ${E.packPrice(G)}</button>`;
+  if(!it)info.innerHTML=`<div class="grow"><div class="name">Tap a stack to spawn a service</div><div class="desc">Drag, or tap then tap, matching services to merge. Request ${G.qpos} of the queue.</div></div>${can('buy')?`<button class="btn" id="buyE">+${E.ENERGY_PACK} energy for ${E.packPrice(G)}</button>`:''}`;
   else if(it.gen){const s=E.STACKS[it.gen];const helpers=Object.entries(E.AGENTS).filter(([k,a])=>G.hired[k]&&a.stacks.includes(it.gen)).map(([k,a])=>a.name);
-    info.innerHTML=`<div class="grow"><div class="name">${s.name}</div><div class="desc">${E.CL[it.cl].name}. ${s.desc}${helpers.length?' Assisted by '+helpers.join(', ')+'.':''}</div></div>${it.cl<3?`<button class="btn" id="upBtn">CDK L${it.cl+1} for ${E.CL_COST[it.cl+1]}</button>`:''}`;}
+    info.innerHTML=`<div class="grow"><div class="name">${s.name}</div><div class="desc">${E.CL[it.cl].name}. ${s.desc}${helpers.length?' Assisted by '+helpers.join(', ')+'.':''}</div></div>${it.cl<3&&can('upgrade')?`<button class="btn" id="upBtn">CDK L${it.cl+1} for ${E.CL_COST[it.cl+1]}</button>`:''}`;}
   else{const d=E.itemDef(it),top=it.lvl===4;
-    info.innerHTML=`<div class="grow"><div class="name">${d[1]}</div><div class="desc">${E.CHAINS[it.chain].name}, tier ${it.lvl+1} of 5${top?'. Top tier: deliver it, or decommission to free the cell':'. Merge two for '+E.CHAINS[it.chain].items[it.lvl+1][0]}</div></div>${G.accounts.length>1?`<button class="btn" id="shareBtn">Share</button>`:''}${top?`<button class="btn primary" id="decomBtn">Decommission +${E.DECOM_COINS}</button>`:`<button class="btn" id="sellBtn">Sell ${E.sellPrice(it.lvl)}</button>`}`;}
+    info.innerHTML=`<div class="grow"><div class="name">${d[1]}</div><div class="desc">${E.CHAINS[it.chain].name}, tier ${it.lvl+1} of 5${top?(can('decommission')?'. Top tier: deliver it, or decommission to free the cell':'. Top tier of its chain'):'. Merge two for '+E.CHAINS[it.chain].items[it.lvl+1][0]}</div></div>${G.accounts.length>1&&can('share')?`<button class="btn" id="shareBtn">Share</button>`:''}${top?(can('decommission')?`<button class="btn primary" id="decomBtn">Decommission +${E.DECOM_COINS}</button>`:''):(can('sell')?`<button class="btn" id="sellBtn">Sell ${E.sellPrice(it.lvl)}</button>`:'')}`;}
 
-  if(!over){const o=E.isOver(G);if(o){over=o;overSheet();}}
+  renderCoach();
+  if(!over){const o=E.isOver(G);if(o){over=o;store.del('run');recordChapter();renderCoach();overSheet();}}
 }
 
 /* ---------- input ---------- */
@@ -298,7 +439,7 @@ function endPointer(e){
     if(selected!=null&&selected!==i)act({t:'move',acc:cur,from:selected,to:i});
     else if(it&&it.gen&&selected!==i){selected=null;act({t:'spawn',acc:cur,idx:i});}
     else if(selected===i){selected=null;render();}
-    else{selected=it?i:null;render();}}
+    else{selected=it?i:null;if(it&&!it.gen)inspected=true;render();}}
   pStart=null;dragging=false;dragFrom=null;
 }
 boardEl.addEventListener('pointerup',endPointer);
@@ -326,23 +467,26 @@ document.addEventListener('click',e=>{
   else if(t.dataset.act==='share'){if(act({t:'share',acc:cur,idx:selected,to:+t.dataset.acc}))closeSheet();}
   else if(t.dataset.act==='hire'){if(act({t:'hire',k:t.dataset.k}))closeSheet();}
   else if(t.id==='copyBtn'){navigator.clipboard?.writeText(JSON.stringify(runPayload()));toast('Run log copied');}
-  else if(t.id==='againBtn')location.reload();
+  else if(t.id==='againBtn'){store.del('run');location.reload();}
+  else if(t.id==='hideTips'){store.set('hints',false);render();toast('Tips off. Turn them back on from the ? sheet.');}
+  else if(t.id==='tipsBtn'){store.set('hints',!hintsOn());closeSheet();render();}
   else if(t.id==='submitBtn')submitRun();
   else if(t.id==='closeBtn'||e.target.id==='modal')closeSheet();
 });
 
 /* clock + agent tick */
 setInterval(()=>{
-  if(over)return;
+  if(over||!started)return;
   const m=E.MODES[MODE],el=Date.now()-t0;
-  if(m.limit!=null){const left=Math.max(0,m.limit-el);$('#clock').textContent=`${Math.floor(left/60000)}:${String(Math.floor(left%60000/1000)).padStart(2,'0')}`;
+  if(m.limit!=null){const left=Math.max(0,m.limit-el);$('#clock').textContent=fmt(left);
     if(left<=0){G.ts=m.limit;render();}}
-  else $('#clock').textContent='';
+  else $('#clock').textContent=CH?fmt(el):'';
 },500);
-setInterval(()=>{if(!over&&Object.keys(G.hired).length)act({t:'tick'});},E.TICK_MS+200);
-if(E.MODES[MODE].autoMs)setInterval(()=>{if(!over)act({t:'auto'});},E.MODES[MODE].autoMs+150);
+setInterval(()=>{if(!over&&started&&Object.keys(G.hired).length)act({t:'tick'});},E.TICK_MS+200);
+if(E.MODES[MODE].autoMs)setInterval(()=>{if(!over&&started)act({t:'auto'});},E.MODES[MODE].autoMs+150);
 
-render();
+if(tryResume()){render();toast('Picked up where you left off');}
+else{render();if(CH)introSheet();else if(!store.get('seen',0))quickSheet();else begin();}
 </script>
 </body>
 </html>
