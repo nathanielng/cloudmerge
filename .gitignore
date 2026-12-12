@@ -1,0 +1,6 @@
+dist/
+node_modules/
+cdk.out/
+__pycache__/
+.venv/
+.env

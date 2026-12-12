@@ -1,0 +1,1 @@
+{ "name": "cloudmerge-verifier", "type": "module", "version": "0.1.0", "description": "Replays CloudMerge action logs against the shared engine to verify scores." }
